@@ -24,6 +24,7 @@ import yfinance as yf
 TICKERS = ["SPY", "AAPL", "NVDA", "TSLA", "JPM"]
 RAW_DIR = Path("data/raw")
 LOG_DIR = Path("logs")
+NY = ZoneInfo("America/New_York")
 
 log = logging.getLogger("data_pull")
 
@@ -45,16 +46,22 @@ def setup_logging() -> None:
     )
 
 
-def get_spot(tk: yf.Ticker) -> float:
+def get_spot(tk: yf.Ticker, use_close: bool = False) -> float:
     """
     Latest traded price. fast_info is our main source because after the close
     Yahoo sometimes returns today's history row with NaN prices.
     We cross-check it against the last valid close so a bad quote gets caught.
+
+    use_close is for late runs. From 4 AM fast_info starts showing pre market
+    trades, which have nothing to do with yesterday's closing option quotes,
+    so a late run takes the official close instead.
     """
     closes = tk.history(period="5d")["Close"].dropna()
     if closes.empty:
         raise ValueError("no valid closing prices in the last 5 days")
     last_close = float(closes.iloc[-1])
+    if use_close:
+        return last_close
 
     try:
         spot = float(tk.fast_info.last_price)
@@ -85,15 +92,27 @@ def get_dividend_yield(tk: yf.Ticker, spot: float) -> float:
     return float(divs[divs.index >= cutoff].sum() / spot)
 
 
-def pull_chain(ticker: str) -> pd.DataFrame:
+def pull_chain(ticker: str, session_close: pd.Timestamp | None = None) -> pd.DataFrame:
+    """
+    session_close is given on scheduled runs. Option quotes freeze at the
+    close, so the snapshot is stamped with the close time, not the moment we
+    happened to run. Otherwise a run GitHub delayed to 5 AM would shave 13
+    hours off every expiry and the app would show the wrong "as of" time.
+    """
+    pulled_at = datetime.now(timezone.utc)
+    late = session_close is not None and pulled_at > session_close + pd.Timedelta(hours=6)
     tk = yf.Ticker(ticker)
-    spot = get_spot(tk)
+    spot = get_spot(tk, use_close=late)
     q = get_dividend_yield(tk, spot)
     expiries = tk.options
     if not expiries:
         raise ValueError("Yahoo returned no expiry dates")
 
-    pulled_at = datetime.now(timezone.utc)
+    if late:
+        # A late run: stamp it at the close (plus the 15 minutes SPY options
+        # keep trading) so T and the "as of" label describe the real quotes.
+        log.info("%s: late run, stamping the snapshot at the session close", ticker)
+        pulled_at = (session_close + pd.Timedelta(minutes=15)).to_pydatetime()
     frames = []
     for exp in expiries:
         chain = tk.option_chain(exp)
@@ -127,8 +146,10 @@ def sanity_check(df: pd.DataFrame, ticker: str) -> None:
     assert set(df["option_type"]) == {"call", "put"}, f"{ticker}: missing calls or puts"
     assert not df["contractSymbol"].duplicated().any(), f"{ticker}: duplicate contracts"
     assert df["div_yield"].between(0, 0.15).all(), f"{ticker}: dividend yield looks wrong"
-    today = pd.Timestamp.now().normalize()
-    assert (df["expiry"] >= today).all(), f"{ticker}: found an expiry in the past"
+    # Compare with the session date, not today: a late run at 5 AM on Tuesday
+    # can still list options that expired at Monday's close
+    session_day = pd.Timestamp(df["pulled_at_utc"].iloc[0]).tz_convert(NY).tz_localize(None).normalize()
+    assert (df["expiry"] >= session_day).all(), f"{ticker}: found an expiry in the past"
 
     # Soft checks: worth knowing, not worth stopping for
     both = (df["bid"] > 0) & (df["ask"] > 0)
@@ -162,37 +183,84 @@ def save_snapshot(df: pd.DataFrame, ticker: str) -> Path:
     return path
 
 
-def market_traded_today() -> bool:
+
+def last_session() -> tuple[pd.Timestamp, bool]:
     """
-    True if US stocks traded today (New York time). We ask Yahoo for SPY's
-    recent daily bars: on a weekend or exchange holiday today has no bar.
-    The scheduled job uses this so it never saves a duplicate snapshot of
-    the previous session.
+    Close time (UTC) of the latest US trading session, and whether that
+    session closed early. We read it off SPY's bars, so weekends and
+    holidays take care of themselves: they simply have no bar.
+
+    Early closes (the day after Thanksgiving, Christmas Eve) end at 1 PM.
+    We spot them from the 30 minute bars rather than a hard coded calendar.
     """
-    hist = yf.Ticker("SPY").history(period="5d")
-    if hist.empty:
-        raise ValueError("no SPY history came back, cannot tell if the market was open")
-    last_bar = hist.index[-1].tz_convert("America/New_York").date()
-    today = datetime.now(ZoneInfo("America/New_York")).date()
-    return last_bar == today
+    spy = yf.Ticker("SPY")
+    daily = spy.history(period="5d")
+    # Before the open Yahoo can already show an empty row for today. Only a
+    # bar with real volume means a session actually happened.
+    if "Volume" in daily:
+        daily = daily[daily["Volume"] > 0]
+    if daily.empty:
+        raise ValueError("no SPY history came back, cannot tell when the market last traded")
+    day = daily.index[-1].tz_convert(NY).date()
+
+    close = pd.Timestamp(datetime(day.year, day.month, day.day, 16, 0), tz=NY)
+    try:
+        bars = spy.history(period="5d", interval="30m")
+        bars = bars[bars.index.tz_convert(NY).date == day]
+        if not bars.empty:
+            last_bar_end = bars.index[-1].tz_convert(NY) + pd.Timedelta(minutes=30)
+            if last_bar_end <= close - pd.Timedelta(hours=1):
+                close = last_bar_end
+    except Exception as e:
+        log.warning("could not read intraday bars (%s), assuming a normal 4 PM close", e)
+    return close.tz_convert("UTC"), close.hour < 16
 
 
-def already_pulled_today() -> bool:
+def session_already_saved(close_utc: pd.Timestamp) -> bool:
     """
-    True if data/raw already holds a SPY snapshot taken today, New York time.
-    The daily job is scheduled three times each evening in case GitHub skips
-    one, and this stops the second and third runs from saving duplicates.
-    File names carry the UTC pull time, for example SPY_20261027_013000.parquet.
+    True if data/raw already holds a SPY snapshot taken after this session's
+    close. File names carry the UTC time, for example SPY_20261027_013000.parquet.
     """
-    today = datetime.now(ZoneInfo("America/New_York")).date()
     for f in RAW_DIR.glob("SPY_*.parquet"):
         try:
-            stamp = datetime.strptime(f.stem[4:], "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc)
+            stamp = pd.Timestamp(datetime.strptime(f.stem[4:], "%Y%m%d_%H%M%S"), tz="UTC")
         except ValueError:
             continue  # not one of our snapshot files
-        if stamp.astimezone(ZoneInfo("America/New_York")).date() == today:
+        if stamp >= close_utc:
             return True
     return False
+
+
+def plan_scheduled_pull(now: pd.Timestamp | None = None) -> tuple[str, pd.Timestamp]:
+    """
+    Decide what a scheduled run should do. Returns (action, session close).
+
+    GitHub often starts our evening jobs hours late, sometimes after midnight.
+    The old rule ("did the market trade today?") then looked at the new day,
+    found no bar yet and skipped, and the whole session was lost. That is how
+    November 23 and November 30 went missing.
+
+    The fix: aim at the latest session that has closed, not at today's date.
+    Until the next open, Yahoo still shows that session's closing option
+    quotes, so a 5 AM run captures the same data a 6 PM run would have.
+    """
+    close_utc, early = last_session()
+    now = now if now is not None else pd.Timestamp.now(tz="UTC")
+    # Yahoo creates today's bar at the open. Until 15 minutes after the close
+    # (SPY options trade until 4:15 PM) the market is still live: wait.
+    if now < close_utc + pd.Timedelta(minutes=15):
+        return "market_open", close_utc
+    if session_already_saved(close_utc):
+        return "done", close_utc
+    if early:
+        # Half days: stocks and options stop at 1 PM, but Yahoo's closing
+        # quotes on those days are a patchwork taken at different moments.
+        # On November 27, 2026 only 1,137 call/put pairs survived cleaning
+        # (a normal day has 2,600 to 3,100) and 30 of them broke the no
+        # arbitrage range, against 0 to 4 on the 15 full days before it. The app keeps the
+        # previous full session instead of showing quotes we cannot trust.
+        return "early_close", close_utc
+    return "pull", close_utc
 
 
 def main() -> None:
@@ -201,23 +269,30 @@ def main() -> None:
     parser.add_argument("--strict", action="store_true",
                         help="exit with an error if any ticker fails, so the scheduled job shows red")
     parser.add_argument("--skip-if-closed", action="store_true",
-                        help="do nothing if the market did not trade today")
+                        help="aim at the latest closed session, skip half days and wait while the market is open")
     parser.add_argument("--skip-if-done", action="store_true",
-                        help="do nothing if today's snapshot is already saved")
+                        help="do nothing if that session is already saved")
     args = parser.parse_args()
 
     setup_logging()
-    if args.skip_if_done and already_pulled_today():
-        log.info("Today's snapshot is already saved by an earlier run. Nothing to pull.")
-        return
-    if args.skip_if_closed and not market_traded_today():
-        log.info("The market did not trade today (weekend or holiday). Nothing to pull.")
-        return
+    session_close = None
+    if args.skip_if_closed or args.skip_if_done:
+        action, session_close = plan_scheduled_pull()
+        when = session_close.tz_convert(NY).strftime("%a %b %d %I:%M %p ET")
+        messages = {
+            "market_open": f"The market is still open (closes {when}). Nothing to pull yet.",
+            "done": f"The session that closed {when} is already saved. Nothing to pull.",
+            "early_close": f"The session that closed {when} was a half day. Keeping the previous full session.",
+        }
+        if action != "pull":
+            log.info(messages[action])
+            return
+        log.info("Pulling the session that closed %s", when)
 
     summary = []
     for ticker in args.tickers:
         try:
-            df = pull_chain(ticker)
+            df = pull_chain(ticker, session_close)
             sanity_check(df, ticker)
             path = save_snapshot(df, ticker)
             summary.append({

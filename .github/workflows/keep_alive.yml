@@ -1,6 +1,8 @@
 # Keeps the live Streamlit app awake. Free apps sleep after 12 hours without a
-# visitor, and commits do not count, so a real browser visits every 6 hours.
-# Even if GitHub starts a run late, the app never goes 12 hours unvisited.
+# visitor, and commits do not count, so a real browser visits every 2 hours.
+# It used to be every 6 hours, but GitHub skipped or delayed runs on Dec 1
+# and the app went 15 hours without a visit. With 12 tries a day, a few can be
+# dropped or delayed and the app still never sleeps.
 #
 # Doubles as a health check: if the app does not load, the run turns red and
 # GitHub emails you, with a screenshot of what the browser saw attached.
@@ -9,7 +11,7 @@ name: Keep app awake
 
 on:
   schedule:
-    - cron: "17 */6 * * *"   # every 6 hours, at a quiet minute
+    - cron: "17 */2 * * *"   # every 2 hours, at a quiet minute
   workflow_dispatch:
 
 permissions:

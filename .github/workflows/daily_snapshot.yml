@@ -2,15 +2,20 @@
 # pipeline, and commit the results. The live Streamlit app reads those files,
 # so it shows the latest close by the next morning with nobody touching it.
 #
-# Timing: GitHub schedules run on UTC and GitHub can delay a scheduled run,
-# or skip it entirely when it is busy (it skipped the very first one here).
-# So there are three tries every evening, New York time:
-#   21:30 UTC   5:30 PM summer, 4:30 PM winter
-#   22:47 UTC   6:47 PM summer, 5:47 PM winter
-#   01:13 UTC   9:13 PM summer, 8:13 PM winter (next day in UTC, hence Tue to Sat)
-# All land after the 4 PM close and after SPY options stop at 4:15 PM. The
-# first try that gets through saves the snapshot, and the later ones see it
-# (--skip-if-done) and stop without pulling anything.
+# Timing: GitHub schedules run on UTC and GitHub can start a scheduled run
+# many hours late, or skip it when it is busy. On Nov 30 the evening runs only
+# started at 5 and 6 AM the next morning. So there are five tries, and the pull
+# aims at the latest session that has closed, not at today's date: until the
+# next open Yahoo still shows that session's closing quotes, so a 5 AM run
+# gets the same data a 6 PM run would have. New York time (winter / summer):
+#   21:30 UTC   4:30 PM / 5:30 PM
+#   22:47 UTC   5:47 PM / 6:47 PM
+#   01:13 UTC   8:13 PM / 9:13 PM   (next day in UTC, hence Tuesday to Saturday)
+#   04:23 UTC  11:23 PM / 12:23 AM
+#   08:41 UTC   3:41 AM / 4:41 AM
+# The first try that gets through saves the snapshot and the rest stop
+# without pulling anything. Half days (1 PM close) are skipped on purpose,
+# see plan_scheduled_pull in src/data_pull.py.
 #
 # Needs one repository secret: FRED_API_KEY (Settings > Secrets and variables > Actions).
 
@@ -21,6 +26,8 @@ on:
     - cron: "30 21 * * 1-5"   # Monday to Friday
     - cron: "47 22 * * 1-5"   # backup
     - cron: "13 1 * * 2-6"    # second backup, Tuesday to Saturday in UTC
+    - cron: "23 4 * * 2-6"    # late night backup
+    - cron: "41 8 * * 2-6"    # early morning catch up, still hours before the open
   workflow_dispatch:           # adds a "Run workflow" button for manual runs
 
 # The job pushes the new results back to the repo, so it needs write access
@@ -54,10 +61,10 @@ jobs:
       - name: Run the pricing tests
         run: python -m pytest -q
 
-      # --skip-if-closed: weekends are already excluded above, this catches
-      #   exchange holidays so we never save a copy of the previous session
+      # --skip-if-closed: finds the latest session that has closed (holidays,
+      #   weekends and half days handled), so late runs still catch it
       # --strict: any ticker failing turns the run red and GitHub emails you
-      # --skip-if-done: a backup run stops here if an earlier run already got today
+      # --skip-if-done: a backup run stops here if an earlier run already saved that session
       - name: Pull the option chains
         run: python -m src.data_pull --strict --skip-if-closed --skip-if-done
 
