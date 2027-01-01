@@ -1,46 +1,46 @@
 ticker,filter,removed,remaining
-SPY,start,0,9150
-SPY,expired on pull date,0,9150
-SPY,no trade in last 7 days,3131,6019
-SPY,zero bid,377,5642
-SPY,ask below bid,1,5641
-SPY,open interest under 100,1429,4212
-SPY,spread over 20% of mid,527,3685
-SPY,ask below intrinsic,9,3676
-SPY,above no-arbitrage max,0,3676
-AAPL,start,0,2747
-AAPL,expired on pull date,0,2747
-AAPL,no trade in last 7 days,934,1813
-AAPL,zero bid,176,1637
-AAPL,ask below bid,2,1635
-AAPL,open interest under 100,432,1203
-AAPL,spread over 20% of mid,274,929
-AAPL,ask below intrinsic,0,929
-AAPL,above no-arbitrage max,0,929
-NVDA,start,0,3209
-NVDA,expired on pull date,0,3209
-NVDA,no trade in last 7 days,608,2601
-NVDA,zero bid,259,2342
-NVDA,ask below bid,5,2337
-NVDA,open interest under 100,394,1943
-NVDA,spread over 20% of mid,357,1586
-NVDA,ask below intrinsic,0,1586
-NVDA,above no-arbitrage max,0,1586
-TSLA,start,0,3707
-TSLA,expired on pull date,0,3707
-TSLA,no trade in last 7 days,1090,2617
-TSLA,zero bid,299,2318
-TSLA,ask below bid,0,2318
-TSLA,open interest under 100,440,1878
-TSLA,spread over 20% of mid,424,1454
-TSLA,ask below intrinsic,0,1454
-TSLA,above no-arbitrage max,0,1454
-JPM,start,0,1224
-JPM,expired on pull date,0,1224
-JPM,no trade in last 7 days,470,754
-JPM,zero bid,114,640
-JPM,ask below bid,0,640
-JPM,open interest under 100,164,476
-JPM,spread over 20% of mid,109,367
-JPM,ask below intrinsic,0,367
-JPM,above no-arbitrage max,0,367
+SPY,start,0,8545
+SPY,expired on pull date,0,8545
+SPY,no trade in last 7 days,2910,5635
+SPY,zero bid,314,5321
+SPY,ask below bid,0,5321
+SPY,open interest under 100,1290,4031
+SPY,spread over 20% of mid,460,3571
+SPY,ask below intrinsic,1,3570
+SPY,above no-arbitrage max,0,3570
+AAPL,start,0,2615
+AAPL,expired on pull date,0,2615
+AAPL,no trade in last 7 days,871,1744
+AAPL,zero bid,153,1591
+AAPL,ask below bid,0,1591
+AAPL,open interest under 100,410,1181
+AAPL,spread over 20% of mid,207,974
+AAPL,ask below intrinsic,0,974
+AAPL,above no-arbitrage max,0,974
+NVDA,start,0,2985
+NVDA,expired on pull date,0,2985
+NVDA,no trade in last 7 days,590,2395
+NVDA,zero bid,226,2169
+NVDA,ask below bid,2,2167
+NVDA,open interest under 100,288,1879
+NVDA,spread over 20% of mid,437,1442
+NVDA,ask below intrinsic,0,1442
+NVDA,above no-arbitrage max,0,1442
+TSLA,start,0,3482
+TSLA,expired on pull date,0,3482
+TSLA,no trade in last 7 days,1015,2467
+TSLA,zero bid,270,2197
+TSLA,ask below bid,1,2196
+TSLA,open interest under 100,370,1826
+TSLA,spread over 20% of mid,401,1425
+TSLA,ask below intrinsic,0,1425
+TSLA,above no-arbitrage max,0,1425
+JPM,start,0,1137
+JPM,expired on pull date,0,1137
+JPM,no trade in last 7 days,462,675
+JPM,zero bid,80,595
+JPM,ask below bid,0,595
+JPM,open interest under 100,147,448
+JPM,spread over 20% of mid,133,315
+JPM,ask below intrinsic,0,315
+JPM,above no-arbitrage max,0,315
